@@ -30,7 +30,7 @@ from loguru import logger
 
 @dataclass
 class Figure:
-    image_path: str   # Path to raster image (PNG/JPEG) ready for PPTX
+    image_path: str  # Path to raster image (PNG/JPEG) ready for PPTX
     caption: Optional[str]
     source_paths: List[str]  # original filenames from archive (for reference)
 
@@ -50,11 +50,11 @@ class ArxivDownloader:
     @staticmethod
     def _normalize_id(val: str) -> str:
         # Accept full URL or bare id
-        m = re.search(r'(\d{4}\.\d{4,5}(v\d+)?)', val)
+        m = re.search(r"(\d{4}\.\d{4,5}(v\d+)?)", val)
         if m:
             return m.group(1)
         # older style maybe 'astro-ph/0611234' etc.
-        m2 = re.search(r'([a-z\-]+(?:\.[A-Z]+)?/\d{7}(v\d+)?)', val, re.I)
+        m2 = re.search(r"([a-z\-]+(?:\.[A-Z]+)?/\d{7}(v\d+)?)", val, re.I)
         if m2:
             return m2.group(1)
         # last fallback: assume the whole string is id
@@ -92,11 +92,11 @@ class ArxivDownloader:
 class TexParser:
     """Find figure environments, includegraphics and captions in .tex files."""
 
-    TITLE_RE = re.compile(r'\\title\{(.+?)\}', re.DOTALL)
-    AUTHOR_RE = re.compile(r'\\author\{(.+?)\}', re.DOTALL)
-    FIG_ENV_RE = re.compile(r'\\begin\{figure(?:\*|)\}(.+?)\\end\{figure(?:\*|)\}', re.DOTALL)
-    #CAPTION_RE = re.compile(r'\\caption(?:\[[^\]]*\])?\{(.+?)\}', re.DOTALL)
-    INCLUDE_RE = re.compile(r'\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}')
+    TITLE_RE = re.compile(r"\\title\{(.+?)\}", re.DOTALL)
+    AUTHOR_RE = re.compile(r"\\author\{(.+?)\}", re.DOTALL)
+    FIG_ENV_RE = re.compile(r"\\begin\{figure(?:\*|)\}(.+?)\\end\{figure(?:\*|)\}", re.DOTALL)
+    # CAPTION_RE = re.compile(r'\\caption(?:\[[^\]]*\])?\{(.+?)\}', re.DOTALL)
+    INCLUDE_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
 
     def __init__(self, extracted_dir: str):
         self.extracted_dir = extracted_dir
@@ -118,7 +118,7 @@ class TexParser:
             if match:
                 title = match.group(1).strip()
                 # remove LaTeX commands
-                title = re.sub(r'\\[a-zA-Z]+\{[^}]*\}', '', title)
+                title = re.sub(r"\\[a-zA-Z]+\{[^}]*\}", "", title)
                 return title
         return None
 
@@ -130,7 +130,7 @@ class TexParser:
             if match:
                 authors_text = match.group(1).strip()
                 # Split on common separators: ',', 'and'
-                authors = re.split(r',| and ', authors_text)
+                authors = re.split(r",| and ", authors_text)
                 if authors:
                     first_author = authors[0].strip()
                     return f"{first_author} et al."
@@ -149,12 +149,12 @@ class TexParser:
 
         root = ET.fromstring(resp.text)
         # The Atom feed uses namespace; simplify search
-        ns = {'atom': 'http://www.w3.org/2005/Atom'}
-        entry = root.find('atom:entry', ns)
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        entry = root.find("atom:entry", ns)
         if entry is None:
             return None
 
-        authors = entry.findall('atom:author/atom:name', ns)
+        authors = entry.findall("atom:author/atom:name", ns)
         if not authors:
             return None
         first = authors[0].text.strip()
@@ -166,31 +166,30 @@ class TexParser:
 
     def parse_caption(self, fig_block: str) -> str | None:
         """Extract caption text handling nested braces."""
-        start = fig_block.find(r'\caption')
+        start = fig_block.find(r"\caption")
         if start == -1:
             return None
         # skip optional [short] argument
-        brace_pos = fig_block.find('{', start)
+        brace_pos = fig_block.find("{", start)
         if brace_pos == -1:
             return None
         depth = 0
         caption_chars = []
         for c in fig_block[brace_pos:]:
-            if c == '{':
+            if c == "{":
                 depth += 1
                 if depth == 1:
-                   continue  # skip outer {
-            elif c == '}':
+                    continue  # skip outer {
+            elif c == "}":
                 depth -= 1
                 if depth == 0:
                     break
             caption_chars.append(c)
-        caption = ''.join(caption_chars).strip()
+        caption = "".join(caption_chars).strip()
         return caption
 
-
     def parse_figures(self) -> List[Tuple[str, List[str]]]:
-        """
+        r"""
         Return list of (caption_text_or_empty, list_of_graphics_paths-as-written-in-tex).
         The graphics paths are the raw strings inside \includegraphics{...} as found in the figure environment.
         """
@@ -249,10 +248,12 @@ class FigureResolver:
                 seen.add(c)
         return out
 
+
 class ImageConverter:
     """
     Convert figure files to raster images suitable for insertion into PPTX.
     """
+
     def __init__(self, dpi: int = 500):
         self.dpi = dpi  # high DPI for quality
 
@@ -297,6 +298,7 @@ class ImageConverter:
             logger.error(f"Failed to convert {src_path}: {e}")
             sys.exit()
 
+
 class PPTXBuilder:
     """Create a PowerPoint with one slide per figure."""
 
@@ -330,7 +332,7 @@ class PPTXBuilder:
             if slide_title == title and (subtitle is None or slide_subtitle == subtitle):
                 logger.error(f"Duplicate slide detected in {self.output_path} with title '{title}'")
                 sys.exit()
-            
+
     def add_title_slide(self, title: str, subtitle: str | None = None) -> None:
         self._check_duplicate_title_slide(title, subtitle)
         title_slide_layout = self.prs.slide_layouts[0]
@@ -403,19 +405,19 @@ class PPTXBuilder:
         run.text = "See arxiv"
         run.font.size = Pt(12)
         run.font.underline = True
-        #run.font.color.rgb = RGBColor(0, 0, 255)
+        # run.font.color.rgb = RGBColor(0, 0, 255)
         run.hyperlink.address = self.arxiv_url
 
     @staticmethod
     def _simple_latex_to_text(s: str) -> str:
-        s = re.sub(r'\$(?:[^$]|\$)*\$', '', s)
-        s = re.sub(r'\\textbf\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\emph\{([^}]*)\}', r'\1', s)
-        s = re.sub(r'\\cite\{[^}]*\}', '', s)
-        s = re.sub(r'\\label\{[^}]*\}', '', s)
-        s = re.sub(r'\\ref\{[^}]*\}', '', s)
-        s = re.sub(r'[_\^\\{}]', ' ', s)
-        s = re.sub(r'\s+', ' ', s).strip()
+        s = re.sub(r"\$(?:[^$]|\$)*\$", "", s)
+        s = re.sub(r"\\textbf\{([^}]*)\}", r"\1", s)
+        s = re.sub(r"\\emph\{([^}]*)\}", r"\1", s)
+        s = re.sub(r"\\cite\{[^}]*\}", "", s)
+        s = re.sub(r"\\label\{[^}]*\}", "", s)
+        s = re.sub(r"\\ref\{[^}]*\}", "", s)
+        s = re.sub(r"[_\^\\{}]", " ", s)
+        s = re.sub(r"\s+", " ", s).strip()
         return s
 
     def save(self):
@@ -423,6 +425,7 @@ class PPTXBuilder:
 
 
 # --- Orchestration ---
+
 
 def convert_eps_to_png(eps_path: Path, dpi: int = 300) -> Optional[Path]:
     """
@@ -443,7 +446,7 @@ def convert_eps_to_png(eps_path: Path, dpi: int = 300) -> Optional[Path]:
         f"-r{dpi}",
         "-sDEVICE=pngalpha",
         f"-sOutputFile={png_path}",
-        str(eps_path)
+        str(eps_path),
     ]
 
     try:
@@ -453,7 +456,10 @@ def convert_eps_to_png(eps_path: Path, dpi: int = 300) -> Optional[Path]:
         logger.info(f"[EPS conversion error] Failed converting {eps_path}: {e}")
         return None
 
-def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 500, overwrite: bool = False) -> str:
+
+def build_pptx_from_arxiv(
+    arxiv_id_or_url: str, output_pptx: str, dpi: int = 500, overwrite: bool = False
+) -> str:
     downloader = ArxivDownloader(arxiv_id_or_url)
     converter = ImageConverter(dpi=dpi)
     try:
@@ -484,20 +490,26 @@ def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 500
                 try:
                     png_path = converter.convert_to_png(src, img_out_dir)
                     converted_images.append((png_path, src))
-                except ConversionError as ce:
+                except Exception as ce:
                     logger.info(f"[Conversion warning] {ce}")
             if not converted_images:
-                logger.info(f"[Warning] Figure {idx}: could not convert any resolved files: {resolved_paths}")
+                logger.info(
+                    f"[Warning] Figure {idx}: could not convert any resolved files: {resolved_paths}"
+                )
                 continue
             # If multiple images (e.g., subfigures), choose first for slide, but keep originals in metadata
             chosen_png, chosen_src = converted_images[0]
-            fig = Figure(image_path=chosen_png, caption=caption, source_paths=[p for _, p in converted_images])
+            fig = Figure(
+                image_path=chosen_png,
+                caption=caption,
+                source_paths=[p for _, p in converted_images],
+            )
             figures_for_ppt.append(fig)
 
         # Build PPTX
         url = f"https://arxiv.org/abs/{downloader.id}"
         builder = PPTXBuilder(output_pptx, arxiv_url=url, overwrite=overwrite)
-                
+
         title_text = parser.parse_title() or f"ArXiv ID: {downloader.id}"
         first_author_text = parser.parse_first_author_from_arxiv(downloader.id) or "Unknown Author"
         subtitle_text = f"{first_author_text}\n {url}"
@@ -528,11 +540,18 @@ def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 500
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Extract figures and captions from arXiv tex sources into a PPTX.")
-    ap.add_argument("arxiv", help="arXiv URL or identifier (e.g. https://arxiv.org/abs/2106.01345 or 2106.01345)")
+    ap = argparse.ArgumentParser(
+        description="Extract figures and captions from arXiv tex sources into a PPTX."
+    )
+    ap.add_argument(
+        "arxiv",
+        help="arXiv URL or identifier (e.g. https://arxiv.org/abs/2106.01345 or 2106.01345)",
+    )
     ap.add_argument("--output", "-o", help="Output PPTX filename", default="slides.pptx")
     ap.add_argument("--dpi", type=int, default=500, help="DPI for PDF/EPS rasterization")
-    ap.add_argument("--overwrite", action="store_true", default=False, help="Overwrite output file if it exists")
+    ap.add_argument(
+        "--overwrite", action="store_true", default=False, help="Overwrite output file if it exists"
+    )
     ap.add_argument("--verbose", "-v", action="store_true", help="Enable verbose logging")
     args = ap.parse_args()
 
