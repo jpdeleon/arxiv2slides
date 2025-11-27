@@ -22,6 +22,16 @@ dependencies = [
     "loguru>=0.7.0"
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest",           # run tests
+    "black",            # enforce formatting
+    "mypy",             # static type checking
+    "pre-commit",       # hook management
+    "tox>=4.0",         # multi-env testing
+    "ruff",             # fast linting
+]
+
 [project.scripts]
 arxiv2slides = "arxiv2slides.arxiv2slides:main"
 
@@ -31,3 +41,26 @@ packages = ["arxiv2slides"]
 
 [tool.setuptools.package-data]
 arxiv2slides = ["*.py"]
+
+[tool.black]
+line-length = 100
+include = '\.pyi?$'
+exclude = '/(\.git|\.hg|\.mypy_cache|\.tox|\.venv|_build|buck-out|build|dist)/'
+
+[tool.ruff]
+line-length = 100
+select = ["B", "C", "E", "F", "W", "B9"]
+
+[tool.ruff.lint]
+ignore = [
+  "E203",
+  "E266",
+  "E501",
+  "F403",
+  "F401",
+  "C901",
+  "B904",  # exceptions
+  "B006",  # Do not use mutable data structures for argument defaults
+  "B028",  # No explicit `stacklevel` keyword argument found; in gls.py
+  "C408",  # Unnecessary `dict()` call; in gls.py
+]
