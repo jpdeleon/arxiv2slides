@@ -19,6 +19,7 @@ $ uv pip install -e .
 $ arxiv2slides https://arxiv.org/abs/2503.02227
 ```
 This will create slides.pptx containing all figures from the paper with captions and a link to the arXiv entry.
+The slides will be appended to the pptx file if it exists. Some large images cannot be converted unless you lower the `dpi` (default=500).
 
 ## Use cases
 1. Conference or Seminar Presentations

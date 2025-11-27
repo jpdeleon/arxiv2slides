@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 """
-arxiv_figures_to_pptx.py
-
-Usage:
-    python arxiv_figures_to_pptx.py <arxiv_url_or_id> [--output myfile.pptx]
+arxiv2slides.py
 
 Example:
-    python arxiv_figures_to_pptx.py https://arxiv.org/abs/2106.01345 --output paper_figures.pptx
+    python arxiv2slides.py https://arxiv.org/abs/2106.01345 --output slides.pptx
 """
 from __future__ import annotations
-import argparse
 import os
 import re
+import sys
 import tarfile
 import tempfile
 import shutil
+import argparse
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,17 +23,7 @@ from PIL import Image
 from pptx import Presentation
 from pptx.util import Inches, Pt
 from pdf2image import convert_from_path
-
-# --- Utilities and Exceptions ---
-
-
-class ArxivFetchError(Exception):
-    pass
-
-
-class ConversionError(Exception):
-    pass
-
+from loguru import logger
 
 # --- Data structures ---
 
@@ -76,7 +64,8 @@ class ArxivDownloader:
         url = self.BASE_EPRINT.format(self.id)
         r = requests.get(url, stream=True, timeout=30)
         if r.status_code != 200:
-            raise ArxivFetchError(f"Failed to download e-print for {self.id}: HTTP {r.status_code}")
+            logger.error(f"Failed to download e-print for {self.id}: HTTP {r.status_code}")
+            sys.exit()
         tar_path = os.path.join(self.tmpdir, f"{self.id.replace('/', '_')}.tar.gz")
         with open(tar_path, "wb") as fh:
             for chunk in r.iter_content(1024 * 64):
@@ -89,7 +78,8 @@ class ArxivDownloader:
             with tarfile.open(tar_path, "r:gz") as tar:
                 tar.extractall(path=extract_dir)
         except Exception as e:
-            raise ArxivFetchError(f"Failed to extract tar.gz: {e}")
+            logger.error(f"Failed to extract tar.gz: {e}")
+            sys.exit()
         return extract_dir
 
     def cleanup(self) -> None:
@@ -259,12 +249,11 @@ class FigureResolver:
                 seen.add(c)
         return out
 
-
 class ImageConverter:
     """
     Convert figure files to raster images suitable for insertion into PPTX.
     """
-    def __init__(self, dpi: int = 800):
+    def __init__(self, dpi: int = 500):
         self.dpi = dpi  # high DPI for quality
 
     def convert_to_png(self, src_path: str, output_dir: str) -> str:
@@ -285,10 +274,19 @@ class ImageConverter:
                 return out_path
 
             if ext == ".eps":
-                img = Image.open(src_path)
-                img.load(scale=8)  # Ghostscript upscale for EPS
-                img.convert("RGB").save(out_path, "PNG")
-                return out_path
+                # Use Ghostscript for more robust EPS handling
+                eps_path = Path(src_path)
+                png_path = convert_eps_to_png(eps_path, dpi=self.dpi)
+                if png_path is None:
+                    logger.error(f"Ghostscript failed to convert EPS: {src_path}")
+                    sys.exit()
+                # move to output_dir if needed
+                final_path = os.path.join(output_dir, png_path.name)
+                if png_path.parent != Path(output_dir):
+                    shutil.move(png_path, final_path)
+                else:
+                    final_path = str(png_path)
+                return final_path
 
             # Fallback for uncommon formats
             img = Image.open(src_path).convert("RGB")
@@ -296,16 +294,17 @@ class ImageConverter:
             return out_path
 
         except Exception as e:
-            raise ConversionError(f"Failed to convert {src_path}: {e}")
+            logger.error(f"Failed to convert {src_path}: {e}")
+            sys.exit()
 
 class PPTXBuilder:
     """Create a PowerPoint with one slide per figure."""
 
-    def __init__(self, output_path: str, arxiv_url: str):
-        if Path(output_path).exists():
-            self.prs = Presentation(output_path)
-        else:
+    def __init__(self, output_path: str, arxiv_url: str, overwrite: bool = False):
+        if not Path(output_path).exists() or overwrite:
             self.prs = Presentation()
+        else:
+            self.prs = Presentation(output_path)
         # ensure a blank slide layout exists; prefer layout 6 or use blank fallback
         self.blank_layout = self._get_blank_layout()
         self.output_path = output_path
@@ -319,6 +318,26 @@ class PPTXBuilder:
                 return layout
         # fallback to the last layout
         return self.prs.slide_layouts[6]
+
+    def _check_duplicate_title_slide(self, title: str, subtitle: str | None) -> None:
+        """Raise an error if a slide with identical title and subtitle exists."""
+        for slide in self.prs.slides:
+            slide_title = slide.shapes.title.text if slide.shapes.title else ""
+            slide_subtitle = ""
+            # check first placeholder for subtitle if exists
+            if len(slide.placeholders) > 1:
+                slide_subtitle = slide.placeholders[1].text if slide.placeholders[1].text else ""
+            if slide_title == title and (subtitle is None or slide_subtitle == subtitle):
+                logger.error(f"Duplicate slide detected in {self.output_path} with title '{title}'")
+                sys.exit()
+            
+    def add_title_slide(self, title: str, subtitle: str | None = None) -> None:
+        self._check_duplicate_title_slide(title, subtitle)
+        title_slide_layout = self.prs.slide_layouts[0]
+        slide = self.prs.slides.add_slide(title_slide_layout)
+        slide.shapes.title.text = title
+        if subtitle and len(slide.placeholders) > 1:
+            slide.placeholders[1].text = subtitle
 
     def add_figure_slide(self, image_path: str, caption: Optional[str]) -> None:
         slide = self.prs.slides.add_slide(self.blank_layout)
@@ -411,7 +430,7 @@ def convert_eps_to_png(eps_path: Path, dpi: int = 300) -> Optional[Path]:
     Returns the PNG path if successful, otherwise None.
     """
     if shutil.which("gs") is None:
-        print(f"[EPS conversion error] Ghostscript not found. Cannot convert {eps_path}")
+        logger.info(f"[EPS conversion error] Ghostscript not found. Cannot convert {eps_path}")
         return None
 
     png_path = eps_path.with_suffix(".png")
@@ -431,10 +450,10 @@ def convert_eps_to_png(eps_path: Path, dpi: int = 300) -> Optional[Path]:
         subprocess.run(cmd, check=True, capture_output=True)
         return png_path
     except subprocess.CalledProcessError as e:
-        print(f"[EPS conversion error] Failed converting {eps_path}: {e}")
+        logger.info(f"[EPS conversion error] Failed converting {eps_path}: {e}")
         return None
 
-def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 800) -> str:
+def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 500, overwrite: bool = False) -> str:
     downloader = ArxivDownloader(arxiv_id_or_url)
     converter = ImageConverter(dpi=dpi)
     try:
@@ -442,7 +461,7 @@ def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 800
         parser = TexParser(extracted)
         figures_info = parser.parse_figures()
         if not figures_info:
-            print("No figure environments with \\includegraphics found in .tex sources.")
+            logger.info("No figure environments with \\includegraphics found in .tex sources.")
         resolver = FigureResolver(extracted)
 
         # prepare temp dir for converted images
@@ -457,7 +476,7 @@ def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 800
                 if matches:
                     resolved_paths.extend(matches)
             if not resolved_paths:
-                print(f"[Warning] Figure {idx}: could not resolve includes {includes}")
+                logger.info(f"[Warning] Figure {idx}: could not resolve includes {includes}")
                 continue
             # prefer first resolved path that successfully converts
             converted_images = []
@@ -466,9 +485,9 @@ def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 800
                     png_path = converter.convert_to_png(src, img_out_dir)
                     converted_images.append((png_path, src))
                 except ConversionError as ce:
-                    print(f"[Conversion warning] {ce}")
+                    logger.info(f"[Conversion warning] {ce}")
             if not converted_images:
-                print(f"[Warning] Figure {idx}: could not convert any resolved files: {resolved_paths}")
+                logger.info(f"[Warning] Figure {idx}: could not convert any resolved files: {resolved_paths}")
                 continue
             # If multiple images (e.g., subfigures), choose first for slide, but keep originals in metadata
             chosen_png, chosen_src = converted_images[0]
@@ -477,18 +496,14 @@ def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 800
 
         # Build PPTX
         url = f"https://arxiv.org/abs/{downloader.id}"
-        builder = PPTXBuilder(output_pptx, arxiv_url=url)
-        # Add title slide
-        title_slide_layout = builder.prs.slide_layouts[0]
-        slide = builder.prs.slides.add_slide(title_slide_layout)
-        # Use extracted title or fallback to arXiv ID
+        builder = PPTXBuilder(output_pptx, arxiv_url=url, overwrite=overwrite)
+                
         title_text = parser.parse_title() or f"ArXiv ID: {downloader.id}"
-        slide.shapes.title.text = title_text
-        # Add author in subtitle
-        subtitle = slide.placeholders[1] if len(slide.placeholders) > 1 else None
-        if subtitle:
-            first_author_text = parser.parse_first_author_from_arxiv(downloader.id) or "Unknown Author"
-            subtitle.text = f"{first_author_text}\n {url}"
+        first_author_text = parser.parse_first_author_from_arxiv(downloader.id) or "Unknown Author"
+        subtitle_text = f"{first_author_text}\n {url}"
+
+        # Add title slide with duplicate check
+        builder.add_title_slide(title_text, subtitle_text)
 
         if not figures_for_ppt:
             # Still create an empty PPTX with a title slide explaining nothing found
@@ -502,7 +517,7 @@ def build_pptx_from_arxiv(arxiv_id_or_url: str, output_pptx: str, dpi: int = 800
             for fig in figures_for_ppt:
                 builder.add_figure_slide(fig.image_path, fig.caption)
         builder.save()
-        print(f"Saved PowerPoint to: {output_pptx}")
+        logger.info(f"Saved PowerPoint to: {output_pptx}")
         return output_pptx
     finally:
         # Clean up downloader tmpdir (but keep output file)
@@ -516,12 +531,20 @@ def main():
     ap = argparse.ArgumentParser(description="Extract figures and captions from arXiv tex sources into a PPTX.")
     ap.add_argument("arxiv", help="arXiv URL or identifier (e.g. https://arxiv.org/abs/2106.01345 or 2106.01345)")
     ap.add_argument("--output", "-o", help="Output PPTX filename", default="slides.pptx")
-    ap.add_argument("--dpi", type=int, default=800, help="DPI for PDF/EPS rasterization")
+    ap.add_argument("--dpi", type=int, default=500, help="DPI for PDF/EPS rasterization")
+    ap.add_argument("--overwrite", action="store_true", default=False, help="Overwrite output file if it exists")
+    ap.add_argument("--verbose", "-v", action="store_true", help="Enable verbose logging")
     args = ap.parse_args()
+
+    if args.verbose:
+        logger.remove()
+        logger.add(sys.stderr, level="INFO")
+
     try:
-        build_pptx_from_arxiv(args.arxiv, args.output, dpi=args.dpi)
+        build_pptx_from_arxiv(args.arxiv, args.output, dpi=args.dpi, overwrite=args.overwrite)
     except Exception as e:
-        print(f"Error: {e}")
+        logger.error(f"Error: {e}")
+        sys.exit()
 
 
 if __name__ == "__main__":
